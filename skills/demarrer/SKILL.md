@@ -10,8 +10,8 @@ Vérifie d'abord, installe ensuite. Demande l'accord de l'utilisateur avant chaq
    `claude plugin marketplace add yeswehack/claude-kit`, puis `claude plugin install ywh@yeswehack`.
 3. **Artex** (facultatif) : `curl -s http://127.0.0.1:8787/api/health` doit répondre `{"ok":true}`. Sinon, suis le guide officiel :
    https://github.com/BaaRai/ARTEX/blob/main/INSTALL.md. Ne réinstalle pas et ne modifie pas une installation existante.
-4. **Réglage conseillé**, à proposer sans l'appliquer d'office : `ARTEX_NOISE_PROFILE=quiet` dans le `.env` d'Artex, puis `docker compose up -d artex`.
-   Ce réglage ne ralentit pas les outils lancés par Bash (nuclei, ffuf...).
+4. **Réglages conseillés** dans Artex, à faire par l'utilisateur : réglages système, carte « Target noise » sur `quiet`, et capture du trafic activée.
+   Sans la capture, curl et python lancés par Bash ne sont pas ralentis. Les scanners bruts (nmap...) ne le sont jamais automatiquement.
 
 Termine par un tableau : installé, manquant, à faire par l'utilisateur. Puis propose `choisir-programme`.
 

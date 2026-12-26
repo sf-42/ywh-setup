@@ -9,6 +9,7 @@ Aucune connexion au compte, aucune requête vers les cibles : seul api.yeswehack
 Projet non officiel : l'API peut changer.
 """
 import asyncio
+import fnmatch
 import json
 import logging
 import os
@@ -99,11 +100,28 @@ def _motifs(regle: str) -> list[str]:
     return [y for x in m[1].split("|") for y in _motifs(regle[:m.start()] + x + regle[m.end():])] if m else [regle]
 
 
+def _est_phrase(regle: str) -> bool:
+    """Texte libre ou liste (`a.exemple.com | .fr`), par opposition à une seule adresse."""
+    return len(regle.split()) > 2 or bool(re.search(r"[|,;]", re.sub(r"\([^()]*\)", "", regle)))
+
+
+def _cite(hote: str, texte: str) -> bool:
+    """Vrai si le texte cite ce domaine, un parent, ou le même nom avec une autre extension (`info.exemple.com | .fr`)."""
+    h = hote.split(".")
+    for mot in re.findall(r"(?<![\w.*-])(?:[\w*-]+\.)+[a-z*][\w*-]*", " ".join(_motifs(texte.lower()))):
+        m = mot.split(".")
+        if any(fnmatch.fnmatchcase(".".join(h[i:]), mot) for i in range(len(h) - 1)):
+            return True
+        if len(m) > 2 and any(all(map(fnmatch.fnmatchcase, h[i:i + 2], m[:2])) for i in range(len(h) - 2)):
+            return True
+    return False
+
+
 def _compare(cible: str, regle: str) -> str:
     """oui / peut-etre / non"""
     hote, chemin, _ = _hote_chemin(cible)
-    if len(regle.split()) > 2:  # phrase libre, pas une adresse
-        return "peut-etre" if re.search(rf"(?<![\w.-]){re.escape(hote)}(?![\w-]|\.\w)", regle.lower()) else "non"
+    if _est_phrase(regle):
+        return "peut-etre" if _cite(hote, regle) else "non"
     mieux = "non"
     for m in _motifs(regle):
         h, c, _ = _hote_chemin(m)
@@ -137,7 +155,7 @@ def _verdict(cible: str, p: dict) -> dict:
         return {"verdict": "HORS PERIMETRE", "raison": exclu}
     ok = [r for r, v in dedans.items() if v == "oui"]
     doute = [f"hors périmètre à relire : {r}" for r, v in dehors.items() if v == "peut-etre"]
-    doute += [f"faille non acceptée ici : {r}" for r in p.get("non_qualifying_vulnerability") or [] if hote in r.lower()]
+    doute += [f"faille non acceptée ici : {r}" for r in p.get("non_qualifying_vulnerability") or [] if _cite(hote, r)]
     if port not in (None, 80, 443):
         doute.append(f"port inhabituel : {port}")
     if ".." in unquote(unquote(chemin)):
@@ -157,7 +175,7 @@ def _interdictions(regles: str) -> list[str]:
             and re.search(r"\b(not|n't|no|never|avoid|without|refrain|forbidden|prohibited|disallowed|excluded|interdit\w*|pas|aucun|sans|limit\w*)\b|n't\b", x, re.I)]
 
 
-def _tache_artex(p: dict, cibles: list[str]) -> tuple[dict, list[str]]:
+def _tache_artex(p: dict, cibles: list[str], max_par_seconde: int = 0, user_agent: str = "", consignes: str = "") -> tuple[dict, list[str]]:
     """Tâche Artex limitée à des domaines exacts : tout le reste est refusé. Renvoie aussi ce qu'un humain doit relire."""
     permis, regles, a_relire = [], [], []
     for c in cibles:
@@ -171,11 +189,13 @@ def _tache_artex(p: dict, cibles: list[str]) -> tuple[dict, list[str]]:
     if not permis:
         raise ValueError("Donne au moins un domaine précis, par exemple www.exemple.com (pas *.exemple.com).")
 
+    vitesse = min(2, max_par_seconde) if max_par_seconde > 0 else 2
+
     def ajoute(action, kind, pattern, note):
         regles.append({"enabled": True, "action": action, "kind": kind, "pattern": pattern, "note": note[:200]})
 
     for s in _textes(p.get("out_of_scope")):
-        for m in _motifs(s) if len(s.split()) <= 2 else [""]:
+        for m in [""] if _est_phrase(s) else _motifs(s):
             h, chemin, _ = _hote_chemin(m)
             nom = h.removeprefix("*.")
             if not HOTE.fullmatch(nom):
@@ -192,7 +212,10 @@ def _tache_artex(p: dict, cibles: list[str]) -> tuple[dict, list[str]]:
         "description": "Programme de bug bounty public. Cibles autorisées, et aucune autre : " + ", ".join(permis) + ".\n"
                        "Interdits : déni de service, force brute, ingénierie sociale, modification ou suppression de données, "
                        "accès aux données d'autres personnes au-delà de la preuve minimale. Utiliser seulement les comptes de test de l'opérateur. "
-                       "Trafic faible, une requête à la fois. S'arrêter et demander à l'opérateur au moindre doute.",
+                       f"Vitesse : {vitesse} requête(s) par seconde au maximum, tous outils confondus, une à la fois. Régler l'option de vitesse de chaque scanner. "
+                       "Arrêter en cas de réponse 429 ou 503. S'arrêter et demander à l'opérateur au moindre doute."
+                       + (f"\nUser-Agent obligatoire sur chaque requête, tous outils compris : {user_agent}" if user_agent else "")
+                       + (f"\nConsignes du programme : {consignes}" if consignes else ""),
         "goal": f"Trouver et prouver, sans dégât, une faille acceptée par le programme sur https://{permis[0]}/"
                 + (f" (également autorisés : {', '.join(permis[1:])})" if permis[1:] else "")
                 + ". Chaque résultat doit contenir la requête et la réponse qui le prouvent.",
@@ -255,9 +278,10 @@ async def verifier_cible(slug: str, cible: str) -> dict:
 
 
 @mcp.tool()
-async def preparer_artex(slug: str, cibles: list[str], phrase_lue: str = "") -> dict:
+async def preparer_artex(slug: str, cibles: list[str], phrase_lue: str = "", max_par_seconde: int = 0, user_agent: str = "", consignes: str = "") -> dict:
     """Écrit un fichier de tâche Artex (liste blanche, exclusions, Turbo coupé, barrière active). Ne contacte ni Artex ni les cibles.
 
+    `max_par_seconde`, `user_agent`, `consignes` : ce que les règles imposent, recopié fidèlement. La tâche reste à 2 requêtes par seconde au plus.
     `cibles` : un ou quelques domaines précis du périmètre, sans joker. Si le programme semble interdire les outils automatiques, rien n'est
     écrit : seul l'utilisateur peut juger que la phrase ne vise pas Artex, et la recopier dans `phrase_lue`. Ne la remplis jamais à sa place.
     """
@@ -266,7 +290,7 @@ async def preparer_artex(slug: str, cibles: list[str], phrase_lue: str = "") -> 
     simple = lambda x: re.sub(r"\W+", " ", x).strip().lower()
     if doute and simple(phrase_lue) not in {simple(x) for x in doute}:
         return {"prepare": False, "raison": "Le programme semble interdire ou limiter les outils automatiques. Artex en est un.", "phrases": doute}
-    tache, a_relire = _tache_artex(p, cibles)
+    tache, a_relire = _tache_artex(p, cibles, max_par_seconde, user_agent, consignes)
     d = DATA / "artex"
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
     f = d / f"{slug}.json"
@@ -274,6 +298,10 @@ async def preparer_artex(slug: str, cibles: list[str], phrase_lue: str = "") -> 
     n = [x["action"] for x in tache["intercept_rules"]]
     return {"prepare": True, "fichier": str(f), "autorisees": [x["pattern"] for x in tache["intercept_rules"] if x["action"] == "allow"],
             "nombre_blocages": n.count("block"), "a_relire_par_un_humain": a_relire + [f"restriction du programme : {x}" for x in p.get("non_qualifying_vulnerability") or [] if "http" in x], "phrase_acceptee_par_l_utilisateur": phrase_lue or None,
+            "reglages_artex_a_faire_par_l_utilisateur": ["Réglages système > Target noise : quiet (2 requêtes/s par domaine, rafale de 4)",
+                "Capture du trafic : activée, sinon curl et python lancés par Bash ne sont pas ralentis"]
+                + ([f"ARTEX_TARGET_USER_AGENT={user_agent} (ne remplit que les requêtes sans User-Agent : vérifier dans la page Traffic)"] if user_agent else [])
+                + (["Une rafale de `quiet` peut dépasser la limite de ce programme : ne pas utiliser Artex sans accord du programme."] if 0 < max_par_seconde < 6 else []),
             "attention": "Envoyer ce fichier à Artex LANCE la tâche aussitôt. C'est à l'utilisateur de le faire."}
 
 

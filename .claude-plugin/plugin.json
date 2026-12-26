@@ -1,7 +1,7 @@
 {
   "name": "ywh-setup",
   "description": "Prépare Claude Code et Artex pour le bug bounty sur YesWeHack : choix du programme, vérification du périmètre, tâche Artex prudente. Non officiel.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": { "name": "sf-42" },
   "homepage": "https://github.com/sf-42/ywh-setup",
   "repository": "https://github.com/sf-42/ywh-setup",

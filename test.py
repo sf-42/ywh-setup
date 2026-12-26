@@ -28,6 +28,15 @@ CAS = {"www.exemple.com": D, "https://www.exemple.co.uk/x": D, "a.exemple-visa.o
        "https://seul.example.org/app/x": D, "https://seul.example.org/admin": V, "https://seul.example.org/application": V,
        "https://seul.example.org/app/%2e%2e/admin": V, "poste.docs.example.net": V, "https://www.exemple.com:8443/": V,
        "https://www.exemple.com@evil.com/": I, "evil.com\\.exemple.com": I, "": I, "1.2.3.4": I, "https://[x": I, "a.com:99999": I}
+# Exclusions écrites en liste ou en phrase : jamais « dans le périmètre »
+Q = {"title": "Listes", "scopes": [{"scope": "*.exemple.(com|fr|de)"}, {"scope": "pro.exemple.(fr|de) (voir plus bas, merci)"}],
+     "out_of_scope": ["info.exemple.com | .fr | .de", "status.exemple.com|.fr", "aws-*.exemple.fr | dmp.exemple.fr", "erreurs.exemple.fr and related assets",
+                      "sosies (www.dexemple.fr, exemple.fr.evil.com)"], "non_qualifying_vulnerability": ["Missing CAPTCHA on aide.exemple.(fr|de)"]}
+for cible in ("info.exemple.com", "info.exemple.fr", "a.info.exemple.de", "status.exemple.com", "status.exemple.fr", "aws-3.exemple.fr", "dmp.exemple.fr",
+              "erreurs.exemple.de", "aide.exemple.fr"):
+    assert ywh._verdict(cible, Q)["verdict"] == V, (cible, ywh._verdict(cible, Q))
+for cible in ("www.exemple.fr", "pro.exemple.de"):
+    assert ywh._verdict(cible, Q)["verdict"] == D, (cible, ywh._verdict(cible, Q))
 for cible, attendu in CAS.items():
     assert ywh._verdict(cible, P)["verdict"] == attendu, (cible, ywh._verdict(cible, P))
 
@@ -42,6 +51,9 @@ for refuse in ([], ["evil.com"], ["interne.exemple.com"], ["*.exemple.com"], ["h
         raise SystemExit(f"accepté à tort : {refuse}")
     except ValueError:
         pass
+lente = ywh._tache_artex(P, ["www.exemple.com"], 10, "Test/1", "Compte de test seulement.")[0]["description"]
+assert "2 requête(s) par seconde" in lente and "Test/1" in lente and "Compte de test" in lente
+assert "1 requête(s) par seconde" in ywh._tache_artex(P, ["www.exemple.com"], 1)[0]["description"]
 assert ywh._interdictions("Do not use automated scanners.") and ywh._interdictions("Les scanners automatiques sont interdits")
 assert ywh._interdictions("You can't run a scanner") and not ywh._interdictions("Be nice.")
 print("hors ligne : OK")
