@@ -1,0 +1,8 @@
+{
+  "name": "sf-42",
+  "description": "Outils de bug bounty pour Claude Code.",
+  "owner": { "name": "sf-42" },
+  "plugins": [
+    { "name": "ywh-setup", "source": "./", "description": "Prépare Claude Code et Artex pour YesWeHack. Non officiel." }
+  ]
+}
